@@ -1,12 +1,11 @@
-"""Tasks 5-6-8: LOSO experiments (DTW / GRU) and final training.
+"""SIGNLY ML Training Pipeline: LOSO experiments (BiLSTM / BiGRU / DTW) and final training.
 
 Usage:
-    python -m bisindo.train --name dtw --model dtw
-    python -m bisindo.train --name gru_base
-    python -m bisindo.train --name gru_h192 --set model.hidden=192
-    python -m bisindo.train --name gru_hidden --hidden-labels      # open-set experiment
-    python -m bisindo.train --name gru_random --random             # optimistic reference split
-    python -m bisindo.train --name final --final --seeds 42 43 44  # all signers
+    python -m bisindo.train --name bilstm_loso --model bilstm
+    python -m bisindo.train --name gru_baseline --model gru
+    python -m bisindo.train --name dtw_baseline --model dtw
+    python -m bisindo.train --name bilstm_hidden --model bilstm --hidden-labels
+    python -m bisindo.train --name final_bilstm --model bilstm --final --seeds 42 43 44
 """
 from __future__ import annotations
 
@@ -27,18 +26,25 @@ from .config import load_config, resolve
 from .dataset import TrainSet, eval_features, load_dataset, make_none_eval
 from .evaluate import print_summary, summarize
 from .features import feature_dim
+from .models.bilstm import SignBiLSTM
 from .models.dtw import DTWKNN
 from .models.gru import SignGRU
 from .splits import loso_folds, random_split
 
 
-# --------------------------------------------------------------------------- GRU
-def build_model(cfg: dict, n_out: int) -> SignGRU:
+# --------------------------------------------------------------------------- Sequence Models (BiLSTM / BiGRU)
+def build_model(cfg: dict, n_out: int) -> nn.Module:
     m = cfg["model"]
-    return SignGRU(feature_dim(cfg["features"]), n_out, m["hidden"], m["layers"], m["embed_dim"], m["dropout"])
+    mtype = str(m.get("type", "bilstm")).lower()
+    in_dim = feature_dim(cfg["features"])
+    if mtype == "bilstm":
+        return SignBiLSTM(in_dim, n_out, m["hidden"], m["layers"], m["embed_dim"], m["dropout"])
+    if mtype == "gru":
+        return SignGRU(in_dim, n_out, m["hidden"], m["layers"], m["embed_dim"], m["dropout"])
+    raise ValueError(f"Unsupported neural model type: {mtype!r} (expected 'bilstm' or 'gru')")
 
 
-def train_gru(seqs, y, n_known: int, cfg: dict, seed: int, log=print) -> SignGRU:
+def train_rnn(seqs, y, n_known: int, cfg: dict, seed: int, log=print) -> nn.Module:
     torch.manual_seed(seed)
     np.random.seed(seed)
     tc = cfg["train"]
@@ -87,7 +93,7 @@ def train_gru(seqs, y, n_known: int, cfg: dict, seed: int, log=print) -> SignGRU
 
 
 @torch.no_grad()
-def predict_gru(model: SignGRU, X: np.ndarray, bs: int = 256) -> tuple[np.ndarray, np.ndarray]:
+def predict_rnn(model: nn.Module, X: np.ndarray, bs: int = 256) -> tuple[np.ndarray, np.ndarray]:
     model.eval()
     L, E = [], []
     for i in range(0, len(X), bs):
@@ -97,6 +103,11 @@ def predict_gru(model: SignGRU, X: np.ndarray, bs: int = 256) -> tuple[np.ndarra
     if not L:
         return np.zeros((0, model.head.out_features), np.float32), np.zeros((0, model.head.in_features), np.float32)
     return np.concatenate(L), np.concatenate(E)
+
+
+# Alias kompatibilitas untuk skrip lama
+train_gru = train_rnn
+predict_gru = predict_rnn
 
 
 def class_centroids(emb: np.ndarray, y: np.ndarray, n_known: int) -> np.ndarray:
@@ -174,9 +185,9 @@ def _run_fold(job: dict) -> dict:
         X_tr_eval = eval_features(tr_seqs, fc)
         L, members, states = [], [], []
         for sd in seeds:
-            model = train_gru(tr_seqs, tr_y, n_known, cfg, sd, lambda s, sd=sd: log(f"seed{sd} {s}"))
-            lg, e = predict_gru(model, X_eval)
-            _, tr_emb = predict_gru(model, X_tr_eval)
+            model = train_rnn(tr_seqs, tr_y, n_known, cfg, sd, lambda s, sd=sd: log(f"seed{sd} {s}"))
+            lg, e = predict_rnn(model, X_eval)
+            _, tr_emb = predict_rnn(model, X_tr_eval)
             L.append(lg)
             members.append((e, class_centroids(tr_emb, tr_y, n_known)))
             states.append({k: v.clone() for k, v in model.state_dict().items()})
@@ -216,8 +227,10 @@ def label_targets(labels: np.ndarray, cfg: dict, demo: bool, hidden: list[int], 
     return known, y_train, y_eval
 
 
-def run_experiment(cfg: dict, name: str, model_type: str = "gru", hidden: bool = False,
+def run_experiment(cfg: dict, name: str, model_type: str = "bilstm", hidden: bool = False,
                    random: bool = False, demo: bool = False, seeds: list[int] | None = None) -> dict:
+    if model_type in ("bilstm", "gru"):
+        cfg = {**cfg, "model": {**cfg["model"], "type": model_type}}
     seqs, meta = load_dataset(cfg)
     ev = cfg["eval"]
     hidden_labels = ev["hidden_labels"] if hidden else []
@@ -267,7 +280,7 @@ def _train_final(job):
     torch.set_num_threads(job["threads"])
     cfg = job["cfg"]
     log = lambda s: print(f"[seed{job['seed']}]", s, flush=True)  # noqa: E731
-    model = train_gru(job["seqs"], job["y"], job["n_known"], cfg, job["seed"], log)
+    model = train_rnn(job["seqs"], job["y"], job["n_known"], cfg, job["seed"], log)
     return job["seed"], {k: v.clone() for k, v in model.state_dict().items()}
 
 
@@ -304,7 +317,7 @@ def parse_overrides(items: list[str]) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
-    ap.add_argument("--model", default="gru", choices=["gru", "dtw"])
+    ap.add_argument("--model", default="bilstm", choices=["bilstm", "gru", "dtw"])
     ap.add_argument("--hidden-labels", action="store_true")
     ap.add_argument("--random", action="store_true")
     ap.add_argument("--final", action="store_true")
@@ -315,6 +328,8 @@ def main() -> None:
     ap.add_argument("--config")
     args = ap.parse_args()
     cfg = load_config(args.config, parse_overrides(args.set))
+    if args.model in ("bilstm", "gru"):
+        cfg["model"]["type"] = args.model
     if args.final:
         run_final(cfg, args.name, args.seeds or [42, 43, 44], args.demo)
     else:

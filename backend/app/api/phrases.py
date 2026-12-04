@@ -1,29 +1,42 @@
-"""GET /api/phrases (SYSTEM_DESIGN.md §4.2, AGENTS §23). Public, read-only, no auth.
+"""GET /api/phrases (SYSTEM_DESIGN.md §3.2).
 
-Returns only phrases with active = true, exposing exactly the PRD fields:
-id (phrases.id UUID), phrase_text, category. No model_phrase_id, flags,
-language_variant or reference data. sign_recognizable is not a filter (ADR-009).
-Database failures fall through to the existing 500 INTERNAL_ERROR envelope.
+Publik, read-only, stateless. Mengembalikan daftar 43 kosakata BISINDO aktif beserta
+aliasnya langsung dari artefak model yang termuat (tanpa database).
 """
 from __future__ import annotations
 
-from uuid import UUID
-
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
+
+from app.errors import ModelingUnavailable
+from app.modeling.client import ModelingClient
 
 router = APIRouter()
 
 
 class PhraseItem(BaseModel):
-    id: UUID
-    phrase_text: str
-    category: str
+    phrase_id: str
+    text: str
+    aliases: list[str]
 
 
-@router.get("/api/phrases", response_model=list[PhraseItem])
-async def list_phrases(request: Request) -> list[PhraseItem]:
-    """List all active BISINDO phrases exposed to the public client."""
-    async with request.app.state.open_db() as db:
-        rows = await db.phrases.list_active()
-    return [PhraseItem(id=r.id, phrase_text=r.phrase_text, category=r.category) for r in rows]
+class PhrasesResponse(BaseModel):
+    items: list[PhraseItem]
+
+
+@router.get("/api/phrases", response_model=PhrasesResponse)
+async def list_phrases(request: Request) -> PhrasesResponse:
+    """Kembalikan daftar kosakata BISINDO terlatih yang aktif pada model."""
+    modeling: ModelingClient | None = request.app.state.modeling
+    if modeling is None:
+        raise ModelingUnavailable("Modeling is not available")
+    return PhrasesResponse(
+        items=[
+            PhraseItem(
+                phrase_id=entry.phrase_id,
+                text=entry.text,
+                aliases=list(entry.aliases),
+            )
+            for entry in modeling.vocabulary
+        ]
+    )

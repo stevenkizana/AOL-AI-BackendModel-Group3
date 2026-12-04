@@ -1,8 +1,8 @@
-# Single source of truth for the BISINDO modeling pipeline.
-# Relative paths are resolved against the ml/ folder.
+# Single source of truth untuk pipeline pemodelan SIGNLY (WL-BISINDO 43 kosakata).
+# Path relatif diselesaikan terhadap folder ml/.
 
 paths:
-  videos_dir: "c:/Users/Joshevan/Downloads/wl-bisindo-raw/videos"
+  videos_dir: "data/wl-bisindo-raw/videos"   # arahkan ke folder dataset video WL-BISINDO saat training ulang
   data_dir: "data"            # manifest, landmark cache, QC (gitignored)
   runs_dir: "runs"            # experiment logs (gitignored)
   artifacts_dir: "artifacts"  # final deliverables
@@ -75,8 +75,10 @@ vocab:
   # similar to demo words (Kapan~Terima kasih, Air~Malam, Rumah~Saya, Apa, Hari, Siang).
   unknown_holdout: [0, 3, 12, 14, 27, 29]
 
+# Model utama SIGNLY (ADR-003): BiLSTM + Attention Pooling.
+# Gunakan `--model gru` atau `--model dtw` pada bisindo.train untuk eksperimen baseline pembanding.
 model:
-  type: gru
+  type: bilstm
   hidden: 128
   layers: 2
   embed_dim: 256

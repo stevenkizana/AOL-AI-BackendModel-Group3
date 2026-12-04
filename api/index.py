@@ -1,9 +1,8 @@
-"""Vercel Serverless ASGI entrypoint for LUNAR Backend + Modeling.
+"""Vercel Serverless ASGI entrypoint untuk SIGNLY Backend + Modeling.
 
-Adds `backend/` and `ml/src/` to `sys.path`, stubs `sklearn.metrics` when `scikit-learn` is omitted
-from the slim serverless bundle (`Predictor` only uses pure-NumPy `softmax` and `known_confidence`),
-and eagerly warms `app.state` (~90 ms) so requests work even if the serverless adapter skips ASGI
-lifespan startup.
+Menambahkan `backend/` dan `ml/src/` ke `sys.path`, menyediakan stub `sklearn.metrics`
+saat `scikit-learn` tidak disertakan pada bundle serverless ramping (< 250 MB),
+dan memuat model ONNX sekali saat inisialisasi modul agar siap menerima request.
 """
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ for p in (ROOT / "backend", ROOT / "ml" / "src"):
     if s not in sys.path:
         sys.path.insert(0, s)
 
-# Stub `sklearn.metrics` if scikit-learn/scipy are excluded from the serverless bundle.
+# Stub `sklearn.metrics` jika scikit-learn/scipy dikecualikan dari bundle serverless.
 try:
     import sklearn.metrics  # noqa: F401
 except ModuleNotFoundError:
@@ -30,14 +29,9 @@ except ModuleNotFoundError:
     sys.modules.setdefault("sklearn", _sk)
     sys.modules.setdefault("sklearn.metrics", _sk_metrics)
 
-from app.auth.jwt_verifier import JwtVerifier  # noqa: E402
-from app.auth.supabase_auth import SupabaseAuthClient  # noqa: E402
-from app.chat.model import OfflineChatModel, chat_model_from_env  # noqa: E402
 from app.errors import ModelingUnavailable  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modeling.client import load_modeling_client  # noqa: E402
-from app.provisioning.supabase_admin import SupabaseAdminClient  # noqa: E402
-from app.storage.supabase import SupabaseStorage  # noqa: E402
 
 
 def _ensure_state() -> None:
@@ -46,31 +40,6 @@ def _ensure_state() -> None:
             app.state.modeling = load_modeling_client()
         except ModelingUnavailable:
             app.state.modeling = None
-    if getattr(app.state, "jwt_verifier", None) is None:
-        try:
-            app.state.jwt_verifier = JwtVerifier.from_env()
-        except Exception:
-            app.state.jwt_verifier = None
-    if getattr(app.state, "storage", None) is None:
-        try:
-            app.state.storage = SupabaseStorage.from_env()
-        except Exception:
-            app.state.storage = None
-    if getattr(app.state, "auth_client", None) is None:
-        try:
-            app.state.auth_client = SupabaseAuthClient.from_env()
-        except Exception:
-            app.state.auth_client = None
-    if getattr(app.state, "auth_admin", None) is None:
-        try:
-            app.state.auth_admin = SupabaseAdminClient.from_env()
-        except Exception:
-            app.state.auth_admin = None
-    if getattr(app.state, "chat_model", None) is None:
-        try:
-            app.state.chat_model = chat_model_from_env()
-        except Exception:
-            app.state.chat_model = OfflineChatModel()
 
 
 _ensure_state()

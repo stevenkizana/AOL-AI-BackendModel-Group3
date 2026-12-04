@@ -1,16 +1,10 @@
-"""Local dev server launcher.
-
-Di Windows uvicorn memakai ProactorEventLoop bila dijalankan tanpa --reload, sedangkan psycopg
-async hanya bisa jalan di SelectorEventLoop (tanpa ini semua endpoint yang menyentuh database
-menjawab 500). Launcher ini menjalankan server di SelectorEventLoop secara eksplisit.
+"""Launcher server lokal SIGNLY Backend.
 
     python serve.py [--host 127.0.0.1] [--port 8000]
 """
 from __future__ import annotations
 
 import argparse
-import asyncio
-import sys
 
 import uvicorn
 
@@ -20,11 +14,7 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     a = ap.parse_args()
-    server = uvicorn.Server(uvicorn.Config("app.main:app", host=a.host, port=a.port, loop="none"))
-    if sys.platform == "win32":
-        asyncio.run(server.serve(), loop_factory=asyncio.SelectorEventLoop)
-    else:
-        asyncio.run(server.serve())
+    uvicorn.run("app.main:app", host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

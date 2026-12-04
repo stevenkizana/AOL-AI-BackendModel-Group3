@@ -3,9 +3,11 @@ import pandas as pd
 import torch
 
 from bisindo.evaluate import closed_set_metrics, coverage_table, ece, known_confidence, softmax
+from bisindo.models.bilstm import SignBiLSTM
 from bisindo.models.dtw import DTWKNN, dtw_batch
 from bisindo.models.gru import SignGRU
 from bisindo.splits import loso_folds, random_split
+from bisindo.train import build_model
 
 
 def _meta():
@@ -69,6 +71,33 @@ def test_gru_forward_shape_and_overfit():
         loss.backward()
         opt.step()
     assert (m(x)[0].argmax(1) == y).all()
+
+
+def test_bilstm_forward_shape_and_overfit():
+    torch.set_num_threads(1)
+    torch.manual_seed(0)
+    m = SignBiLSTM(in_dim=10, n_classes=3, hidden=16, layers=2, embed_dim=16, dropout=0.0)
+    x = torch.randn(12, 20, 10)
+    y = torch.tensor([0, 1, 2] * 4)
+    lg, e = m(x)
+    assert lg.shape == (12, 3) and e.shape == (12, 16)
+    opt = torch.optim.Adam(m.parameters(), lr=1e-2)
+    for _ in range(150):
+        loss = torch.nn.functional.cross_entropy(m(x)[0], y)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+    assert (m(x)[0].argmax(1) == y).all()
+
+
+def test_build_model_supports_bilstm_and_gru():
+    base_cfg = {
+        "features": {"pose_points": [0, 11, 12, 13, 14, 15, 16], "use_pose": True, "use_velocity": True},
+        "model": {"type": "bilstm", "hidden": 32, "layers": 2, "embed_dim": 64, "dropout": 0.1},
+    }
+    assert isinstance(build_model(base_cfg, 44), SignBiLSTM)
+    gru_cfg = {**base_cfg, "model": {**base_cfg["model"], "type": "gru"}}
+    assert isinstance(build_model(gru_cfg, 44), SignGRU)
 
 
 def test_metrics_on_dummy_predictions():
