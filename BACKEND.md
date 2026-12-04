@@ -120,12 +120,24 @@ cd ml
 
 Untuk melatih ulang model dari dataset **WL-BISINDO**, pasang paket training tambahan (`torch`, `onnx`, `scikit-learn`, `mediapipe`, `opencv-python`, `pandas`, `matplotlib`, `tqdm`) dari `ml/requirements.txt` di environment lokal, lalu sesuaikan `paths.videos_dir` di `ml/config/default.yaml`.
 
-Tahapan pipeline training:
-1. **Ekstraksi landmark** (2 tangan × 21 + 33 pose) menggunakan `ml/mp_models/`.
+Jalankan seluruh pipeline secara terpadu dari folder `ml/` (otomatis mendeteksi GPU CUDA jika tersedia, mem-backup `ml/artifacts/` lama sebelum ekspor, dan menulis `ml/artifacts/MODEL_REPORT.md`):
+```powershell
+# 1. Cek konfigurasi & kesiapan dataset tanpa menulis artefak
+python -m bisindo.pipeline --dry-run
+
+# 2. Jalankan penuh: prepare -> LOSO -> open-set hidden -> kalibrasi -> final 3-seed -> ONNX export -> report
+python -m bisindo.pipeline --stage all --model bilstm --seeds 42 43 44
+
+# (Opsional) Lewati ekstraksi jika ml/data/landmarks/*.npz sudah ada + jalankan baseline BiGRU & DTW
+python -m bisindo.pipeline --stage all --skip-extract --baselines
+```
+
+Tahapan yang dijalankan (juga bisa dipanggil satuan via `--stage prepare|loso|hidden|calibrate|final|export|report`):
+1. **Ekstraksi landmark** (2 tangan × 21 + 33 pose) menggunakan `ml/mp_models/` + quality control.
 2. **Evaluasi LOSO (*Leave-One-Signer-Out*)** untuk model utama **BiLSTM + Attention** serta baseline pembanding (**BiGRU + Attention** / **DTW + k-NN**).
 3. **Kalibrasi** (*temperature scaling* + *centroid cosine gate*) untuk memetakan skor ke ambang 0,85 / 0,60.
-4. **Pelatihan final** pada seluruh penanda tangan & **ekspor ke `ml/artifacts/model.onnx`**.
-5. **Perbarui `ml/artifacts/MODEL_REPORT.md`** dengan metrik evaluasi aktual, lalu sinkronkan kosakata/skeleton ke `AOL-Frontend`.
+4. **Pelatihan final** pada seluruh penanda tangan & **ekspor ke `ml/artifacts/model.onnx`** beserta uji paritas numerik ONNX.
+5. **Pembuatan laporan otomatis `ml/artifacts/MODEL_REPORT.md`** dengan metrik evaluasi aktual, lalu sinkronkan kosakata/skeleton ke `AOL-Frontend`.
 
 ---
 

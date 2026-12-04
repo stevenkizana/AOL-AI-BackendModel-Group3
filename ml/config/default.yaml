@@ -65,14 +65,11 @@ none_class:
   # Splices look like a mid-air word fragment, so they are rarer than the default uniform 1/3.
   kind_p: [0.45, 0.1, 0.45]
 
-# Demo vocabulary (Alur A). Chosen for Puskesmas relevance + LOSO F1 (runs/gru_base), avoiding
-# pairs the model confuses (Terima kasih/Kapan, Siang/Sore, Keluarga/Cari, Apa/Berangkat).
-# All other labels are real "not in vocabulary" signs for the none class.
+# Kosakata subset opsional (--demo mode). Model produksi SIGNLY melatih penuh 43 kosakata WL-BISINDO.
 vocab:
   #            Lagi Maaf Saya TerimaKasih Tuli Siapa DiMana Bagaimana Datang Malam
   demo_labels: [5, 6, 9, 10, 11, 13, 15, 17, 24, 31]
-  # Never trained on during LOSO -> honest test of rejecting unseen words. Deliberately the ones most
-  # similar to demo words (Kapan~Terima kasih, Air~Malam, Rumah~Saya, Apa, Hari, Siang).
+  # Never trained on during LOSO (--demo) -> honest test of rejecting unseen words.
   unknown_holdout: [0, 3, 12, 14, 27, 29]
 
 # Model utama SIGNLY (ADR-003): BiLSTM + Attention Pooling.
@@ -94,25 +91,22 @@ train:
   threads: 10
 
 eval:
-  loso_signers: [1, 2, 3, 4]  # signers that have all 32 labels
-  extra_test_signer: 0        # labels 0-11 only
+  loso_signers: [1, 2, 3, 4]  # signer default LOSO (bisa dioverride via --set eval.loso_signers=[...])
+  extra_test_signer: 0        # extra unseen test signer (labels 0-11)
   hidden_labels: [3, 9, 14, 19, 24, 29]   # leave-labels-out open-set experiment
 
 calibration:
   accept_precision_target: 0.97
   unknown_reject_target: 0.90 # fraction of non-sign ("none") movement that must fall below confirm
   unknown_word_prior: 0.10    # assumed share of out-of-vocabulary signs among inputs (for accept precision)
-  # which negatives must mostly (unknown_reject_target) land below the confirm threshold
-  # Full 32-word model (deployed): only `none` — no real negative words exist when all words are known.
-  # For the 10-word demo model use [none, unknown_word, negative_word].
+  # Full 43-word model (deployed): only `none` — no real negative words exist when all 43 words are known.
+  # For --demo subset mode use [none, unknown_word, negative_word].
   confirm_reject_groups: [none]
   confirm_min: 0.40
-  # Manual accept threshold on the raw (temperature-scaled) confidence; null = choose from
-  # accept_precision_target (0.955 for gru_base). 0.85 on gru_base OOF: accept 71% -> 84% of known words,
-  # accept precision with 10% out-of-vocabulary signs 0.97 -> 0.94. Lowered for the demo (more accepts).
+  # Manual accept threshold on raw (temperature-scaled) confidence; null = auto from accept_precision_target.
   raw_accept_override: 0.85
   centroid_known_percentile: 2.0
-  # Output contract thresholds (PRD §10 kiosk decision). Calibrated scores are remapped onto these.
+  # Output contract thresholds (SIGNLY ADR-004). Calibrated scores are remapped onto 0.60 / 0.85.
   kiosk_accept: 0.85
   kiosk_confirm: 0.60
 

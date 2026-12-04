@@ -1,9 +1,12 @@
 """Task 1: build manifest.csv and a placeholder label map from the raw video folder.
 
-Usage: python -m bisindo.inventory
+Usage:
+    python -m bisindo.inventory
+    python -m bisindo.inventory --videos-dir D:/datasets/wl-bisindo/videos
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
 from pathlib import Path
@@ -14,7 +17,10 @@ import pandas as pd
 from .config import load_config, resolve
 
 VIDEO_EXTS = (".mp4", ".mov")  # .mov = iPhone recordings of own signers
-FILENAME_RE = re.compile(r"^signer(?P<signer>\d+)_label(?P<label>\d+)_sample(?P<sample>\d+)\.(?:mp4|mov)$", re.IGNORECASE)
+FILENAME_RE = re.compile(
+    r"^signer(?P<signer>\d+)_label(?P<label>\d+)_sample(?P<sample>\d+)\.(?:mp4|mov)$",
+    re.IGNORECASE,
+)
 
 
 def parse_filename(name: str) -> dict | None:
@@ -45,8 +51,13 @@ def probe_video(path: Path) -> dict:
 
 
 def build_manifest(videos_dir: Path, probe: bool = True) -> pd.DataFrame:
+    if not videos_dir.exists():
+        raise FileNotFoundError(
+            f"Folder dataset video tidak ditemukan: {videos_dir}\n"
+            "Sesuaikan paths.videos_dir di ml/config/default.yaml atau gunakan --videos-dir."
+        )
     rows, unparsed = [], []
-    for p in sorted(f for f in videos_dir.iterdir() if f.suffix.lower() in VIDEO_EXTS):
+    for p in sorted(f for f in videos_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS):
         meta = parse_filename(p.name)
         if meta is None:
             unparsed.append(p.name)
@@ -55,7 +66,13 @@ def build_manifest(videos_dir: Path, probe: bool = True) -> pd.DataFrame:
         if probe:
             row.update(probe_video(p))
         rows.append(row)
-    df = pd.DataFrame(rows).sort_values(["signer", "label", "sample"]).reset_index(drop=True)
+    cols = ["clip_id", "path", "signer", "label", "sample"]
+    if probe:
+        cols += ["fps", "frames", "width", "height", "duration_s", "readable"]
+    if not rows:
+        df = pd.DataFrame(columns=cols)
+    else:
+        df = pd.DataFrame(rows).sort_values(["signer", "label", "sample"]).reset_index(drop=True)
     df.attrs["unparsed"] = unparsed
     return df
 
@@ -68,18 +85,30 @@ def placeholder_label_map(labels: list[int]) -> dict:
 
 
 def main() -> None:
-    cfg = load_config()
-    videos_dir = Path(cfg["paths"]["videos_dir"])
+    ap = argparse.ArgumentParser(description="Build manifest.csv from raw WL-BISINDO video directory.")
+    ap.add_argument("--config", help="Path to YAML config (default: ml/config/default.yaml)")
+    ap.add_argument("--videos-dir", help="Override paths.videos_dir")
+    args = ap.parse_args()
+
+    cfg = load_config(args.config)
+    videos_dir = Path(args.videos_dir).resolve() if args.videos_dir else resolve(cfg, "videos_dir")
     data_dir = resolve(cfg, "data_dir")
     data_dir.mkdir(parents=True, exist_ok=True)
 
     df = build_manifest(videos_dir)
+    if df.empty:
+        raise SystemExit(
+            f"Tidak ada video dengan pola signer<id>_label<id>_sample<id>.(mp4|mov) di {videos_dir}"
+        )
     df.to_csv(data_dir / "manifest.csv", index=False)
 
     lm_path = resolve(cfg, "artifacts_dir") / "label_map.json"
     lm_path.parent.mkdir(parents=True, exist_ok=True)
     if not lm_path.exists():  # never overwrite a manually filled map
-        lm_path.write_text(json.dumps(placeholder_label_map(df["label"].unique().tolist()), indent=2))
+        lm_path.write_text(
+            json.dumps(placeholder_label_map(df["label"].unique().tolist()), indent=2),
+            encoding="utf-8",
+        )
 
     print(f"clips: {len(df)}  signers: {df.signer.nunique()}  labels: {df.label.nunique()}")
     if df.attrs["unparsed"]:

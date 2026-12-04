@@ -3,7 +3,7 @@
 Uses out-of-fold (held-out signer) predictions, so thresholds reflect unseen signers.
 
 Usage:
-    python -m bisindo.calibrate --run runs/gru_final_cfg --hidden-run runs/gru_hidden
+    python -m bisindo.calibrate --run bilstm_loso --hidden-run bilstm_hidden
 Writes artifacts/thresholds.json and runs/<run>/calibration/*.
 """
 from __future__ import annotations
@@ -18,12 +18,23 @@ from .config import load_config, resolve
 from .evaluate import coverage_table, ece, known_confidence, load_preds, open_set_metrics, softmax
 
 
+def resolve_run_dir(raw: str | Path, cfg: dict) -> Path:
+    p = Path(raw)
+    if p.exists():
+        return p
+    cand = resolve(cfg, "runs_dir") / raw
+    return cand if cand.exists() else p
+
+
 def fit_temperature(logits: np.ndarray, y: np.ndarray) -> float:
+    if len(y) == 0:
+        return 1.0
     grid = np.exp(np.linspace(np.log(0.3), np.log(6.0), 120))
     best, best_nll = 1.0, np.inf
+    ar = np.arange(len(y))
     for T in grid:
         p = softmax(logits, T)
-        nll = -np.log(p[np.arange(len(y)), y] + 1e-12).mean()
+        nll = -np.log(p[ar, y] + 1e-12).mean()
         if nll < best_nll:
             best, best_nll = float(T), nll
     return best
@@ -82,7 +93,7 @@ def _weighted_precision(pred, conf, y, accept, ccfg) -> float | None:
 
 
 def remap(conf: np.ndarray, confirm: float, accept: float, k_confirm: float, k_accept: float) -> np.ndarray:
-    """Monotone piecewise-linear map so that raw thresholds land on the kiosk's 0.60 / 0.85."""
+    """Monotone piecewise-linear map so that raw thresholds land on SIGNLY's 0.60 / 0.85."""
     conf = np.asarray(conf, np.float64)
     lo = conf / max(confirm, 1e-6) * k_confirm
     mid = k_confirm + (conf - confirm) / max(accept - confirm, 1e-6) * (k_accept - k_confirm)
@@ -93,6 +104,7 @@ def remap(conf: np.ndarray, confirm: float, accept: float, k_confirm: float, k_a
 
 def reliability_plot(conf, correct, path: Path, title: str):
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
@@ -125,6 +137,8 @@ def calibrate(run_dir: Path, hidden_dir: Path | None, cfg: dict) -> dict:
     lg, y, sim = preds["logits"][m], preds["y"][m], preds["sim"][m]
 
     known = y >= 0
+    if not known.any():
+        raise ValueError(f"Tidak ada sampel known (y >= 0) pada split 'test' di {run_dir}")
     T = fit_temperature(lg[known], y[known])
     pred_raw, conf_raw = known_confidence(softmax(lg, 1.0), K)
     pred, conf = known_confidence(softmax(lg, T), K)
@@ -137,14 +151,17 @@ def calibrate(run_dir: Path, hidden_dir: Path | None, cfg: dict) -> dict:
         hlg = hp["logits"][hm]
         hkm = (hp["split"] == "test") & (hp["y"] >= 0)
         hT = fit_temperature(hp["logits"][hkm], hp["y"][hkm])
-        hpred, hconf = known_confidence(softmax(hlg, hT), hK)
+        _hpred, hconf = known_confidence(softmax(hlg, hT), hK)
         u_conf, u_sim = hconf, hp["sim"][hm]
         u_pred = np.full(len(hconf), -9)  # never "correct"
     else:
         u_conf = u_sim = u_pred = np.zeros(0)
 
     correct_known = (pred == y) & known
-    sim_min = float(np.percentile(sim[correct_known], ccfg["centroid_known_percentile"]))
+    if correct_known.any():
+        sim_min = float(np.percentile(sim[correct_known], ccfg["centroid_known_percentile"]))
+    else:
+        sim_min = float(np.percentile(sim[known], ccfg["centroid_known_percentile"]))
 
     all_pred = np.concatenate([pred, u_pred])
     all_y = np.concatenate([y, np.full(len(u_conf), -1)])
@@ -164,7 +181,7 @@ def calibrate(run_dir: Path, hidden_dir: Path | None, cfg: dict) -> dict:
     out_dir = run_dir / "calibration"
     out_dir.mkdir(exist_ok=True)
     reliability_plot(conf_raw[known], (pred_raw[known] == y[known]).astype(float), out_dir / "reliability_raw.png", "raw")
-    reliability_plot(conf[known], correct_known[known].astype(float), out_dir / f"reliability_T.png", f"T={T:.2f}")
+    reliability_plot(conf[known], correct_known[known].astype(float), out_dir / "reliability_T.png", f"T={T:.2f}")
 
     report = {
         "temperature": T,
@@ -178,7 +195,9 @@ def calibrate(run_dir: Path, hidden_dir: Path | None, cfg: dict) -> dict:
         "coverage": coverage_table(all_pred, gated, all_y, accept, confirm),
         "accept_precision_weighted": _weighted_precision(all_pred, gated, all_y, accept, ccfg),
         "unknown_word_prior": ccfg.get("unknown_word_prior", 0.0),
-        "n_known": int(known.sum()), "n_none": int((all_y == -2).sum()), "n_unknown_word": int((all_y == -1).sum()),
+        "n_known": int(known.sum()),
+        "n_none": int((all_y == -2).sum()),
+        "n_unknown_word": int((all_y == -1).sum()),
     }
     # extra-signer check with the same thresholds
     me = preds["split"] == "extra"
@@ -186,7 +205,7 @@ def calibrate(run_dir: Path, hidden_dir: Path | None, cfg: dict) -> dict:
         ep, ec = known_confidence(softmax(preds["logits"][me], T), K)
         ec = apply_centroid_gate(ec, preds["sim"][me], sim_min, confirm)
         report["coverage_extra_signer"] = coverage_table(ep, ec, preds["y"][me], accept, confirm)
-    (out_dir / "report.json").write_text(json.dumps(report, indent=2))
+    (out_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     thresholds = {
         "temperature": T,
@@ -201,17 +220,20 @@ def calibrate(run_dir: Path, hidden_dir: Path | None, cfg: dict) -> dict:
     }
     art = resolve(cfg, "artifacts_dir")
     art.mkdir(parents=True, exist_ok=True)
-    (art / "thresholds.json").write_text(json.dumps(thresholds, indent=2))
+    (art / "thresholds.json").write_text(json.dumps(thresholds, indent=2), encoding="utf-8")
     return report
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--run", required=True)
-    ap.add_argument("--hidden-run")
+    ap = argparse.ArgumentParser(description="Calibrate temperature and open-set thresholds from LOSO predictions.")
+    ap.add_argument("--run", required=True, help="Path atau nama folder run LOSO (di bawah ml/runs/)")
+    ap.add_argument("--hidden-run", help="Opsional: path atau nama folder run --hidden-labels")
+    ap.add_argument("--config", help="Path to YAML config (default: ml/config/default.yaml)")
     args = ap.parse_args()
-    cfg = load_config()
-    rep = calibrate(Path(args.run), Path(args.hidden_run) if args.hidden_run else None, cfg)
+    cfg = load_config(args.config)
+    run_dir = resolve_run_dir(args.run, cfg)
+    hidden_dir = resolve_run_dir(args.hidden_run, cfg) if args.hidden_run else None
+    rep = calibrate(run_dir, hidden_dir, cfg)
     print(json.dumps(rep, indent=2))
 
 
