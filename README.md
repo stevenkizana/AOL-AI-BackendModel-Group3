@@ -1,30 +1,49 @@
-# LUNAR — Backend + Modeling
+# SIGNLY — Backend & Modeling
 
-API FastAPI + model pengenalan isyarat BISINDO (`ml/`, ONNX) untuk **LUNAR**, platform belajar inklusif untuk siswa Tuli. Frontend berada di repo terpisah.
+**SIGNLY** (*Smart Inclusive Gesture Navigator for Learners & Youth*) adalah aplikasi web penerjemah bahasa isyarat BISINDO dua arah tanpa login untuk pelajar di seluruh jenjang (**SD, SMP, SMA, dan Perguruan Tinggi**).
 
-## Isi Repo
+Repositori ini memuat **Backend FastAPI (*stateless*)** dan **paket Machine Learning (`ml/`)** untuk klasifikasi 43 kosakata BISINDO berbasis **BiLSTM + Attention Pooling (ONNX)** yang di-deploy ke **Vercel Serverless**. Repositori antarmuka pengguna berada secara terpisah di `AOL-Frontend`.
+
+> **Framing Resmi:** *AI membantu mengenali 43 kosakata BISINDO yang telah divalidasi untuk membantu komunikasi dua arah.*
+
+---
+
+## Isi Repositori
 
 | Folder / File | Keterangan |
 |---|---|
-| `api/index.py` | Entrypoint Vercel Serverless untuk aplikasi FastAPI |
-| `backend/` | API FastAPI (Python 3.12), auth Supabase, repository Postgres, test, dan CLI operator (`backend/scripts/`) |
-| `ml/` | Paket `bisindo`: model ONNX (`artifacts/`), model MediaPipe (`mp_models/`), dan skrip training |
-| `Database/migrations/` | Migrasi SQL Supabase (urut timestamp, idempoten) |
-| `BACKEND.md` | **Dokumentasi lengkap Backend** (arsitektur, cara menjalankan lokal, testing, script CLI, dan deploy) |
-| `docs/` | Dokumen spesifikasi & arsitektur (`PRD.md`, `SYSTEM_DESIGN.md`, `ARCHITECTURE.md`, `decisions.md`) |
+| `api/index.py` | Entrypoint ASGI untuk **Vercel Serverless** (membungkus FastAPI + ONNX Predictor) |
+| `backend/` | REST API FastAPI (Python 3.12), validasi `SignSequence`, *Confidence Decision Logic*, dan test |
+| `ml/` | Paket `bisindo`: ekstraksi fitur tangan + pose atas, training ulang **BiLSTM + Attention**, evaluasi LOSO, ekspor ONNX, artefak (`ml/artifacts/`), dan ekspor skeleton (`ml/exports/skeleton/`) |
+| `docs/` | Dokumentasi spesifikasi: [PRD.md](docs/PRD.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md), [decisions.md](docs/decisions.md) |
+| `BACKEND.md` | Panduan lengkap menjalankan lokal, pengujian, pelatihan ulang model, dan deploy Vercel |
 | `AGENTS.md` | Aturan kerja engineering untuk developer & AI agent |
+| `requirements.txt` | Dependensi runtime ramping untuk Vercel Serverless (< 250 MB) |
+| `vercel.json` | Konfigurasi routing Vercel Serverless ke `api/index.py` |
+
+---
+
+## Endpoint API Utama (Stateless, Tanpa Auth)
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| `POST` | `/api/match/sign` | Menerima sekuens landmark tangan + pose dari MediaPipe, menjalankan inferensi ONNX, dan mengembalikan keputusan (`accepted` / `pending_confirmation` / `rejected`) |
+| `GET` | `/api/phrases` | Mengembalikan daftar 43 kosakata BISINDO aktif beserta aliasnya |
+| `GET` | `/api/health` | Status server, status pemuatan model ONNX, versi artefak, dan `max_frames` |
+
+---
 
 ## Menjalankan Secara Lokal
 
-Panduan lengkap instalasi virtual environment, konfigurasi `.env`, menjalankan server di macOS/Linux/Windows, hingga `pytest` tersedia di **[BACKEND.md](BACKEND.md)**.
+Panduan lengkap tersedia di **[BACKEND.md](BACKEND.md)**. Ringkasan cepat (Windows PowerShell):
 
-Ringkasan cepat (macOS / Linux):
-```bash
+```powershell
 cd backend
-set -a && source .env && set +a
-.venv/bin/python serve.py --host 127.0.0.1 --port 8000
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[test]"
+pip install -e ../ml
+python serve.py --host 127.0.0.1 --port 8000
 ```
 
-Cek status server: `GET http://127.0.0.1:8000/api/health`.
-
-> `backend/.env` berisi kredensial rahasia dan sudah di-ignore oleh Git serta Vercel. Jangan pernah di-commit.
+Cek kesehatan server: `GET http://127.0.0.1:8000/api/health`.

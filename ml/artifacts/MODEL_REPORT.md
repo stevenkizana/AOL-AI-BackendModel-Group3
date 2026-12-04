@@ -1,47 +1,73 @@
-# Model Report — BISINDO skeleton recognizer (WL-BISINDO)
+# Model Report — SIGNLY BISINDO Gesture Recognizer (WL-BISINDO)
 
-Artifacts version: `20260930-0122` · evaluation run: `gru_base` (LOSO) + `gru_hidden` (unseen words) · deployed model: `final` (all 32 words, all signers, 3-seed ensemble).
-Previous 10-word demo artifacts are backed up in `ml/runs/artifacts_backup_demo10/`.
+> **Status:** Menunggu hasil **pelatihan ulang total** model utama **BiLSTM + Attention Pooling** untuk 43 kosakata WL-BISINDO. Seluruh angka evaluasi pada laporan ini akan diisi setelah eksperimen LOSO, kalibrasi, dan ekspor ONNX selesai dijalankan.
 
-## What the model does
-Input: MediaPipe Hand (2×21) + Pose landmarks per frame, no pixels. Output: one of the **32 WL-BISINDO words** (Indonesian text in `label`, e.g. "Terima kasih") with a calibrated confidence and `accept / confirm / reject`. Non-sign movement and unknown signs are rejected via the `none` class + centroid gate.
+---
 
-**Vocabulary (32 words, `phraseId = label_XX`):** Air, Belajar, Cari, Hari, Ingat, Lagi, Maaf, Makan, Motor, Saya, Terima kasih, Tuli, Apa, Siapa, Kapan, Di mana, Mengapa, Bagaimana, Merah, Kuning, Hijau, Hitam, Dengar, Berangkat, Datang, Teman, Keluarga, Rumah, Pagi, Siang, Sore, Malam (label_00 … label_31, see `label_map.json`).
+## 1. Spesifikasi Model Utama (Target Pelatihan Ulang)
 
-## Evaluation (leave-one-signer-out on signers 1–4; signer 0 = extra unseen signer, labels 0–11 only)
-- Unseen signer: top-1 **90.3%**, top-3 98.4%, macro-F1 0.928 (s1 0.962 / s2 0.967 / s3 0.769 / s4 0.878); signer 0 top-1 92.9%
-- Weakest words (F1): Cari 0.54, Makan 0.82, Keluarga 0.82, Berangkat 0.84, Siang 0.85, Hari 0.86, Apa 0.86, Merah 0.88, Sore 0.88
-- Known confusions: Terima kasih/Kapan, Siang/Sore, Keluarga/Cari, Apa/Berangkat
+| Komponen | Spesifikasi |
+|---|---|
+| **Arsitektur Utama** | **Bidirectional LSTM (BiLSTM) + Attention Pooling** (2 layer BiLSTM, *attention + mean pooling*, proyeksi embedding) |
+| **Baseline Pembanding** | **BiGRU + Attention Pooling** dan/atau **DTW + k-NN** |
+| **Dataset** | **WL-BISINDO** (tingkat kata, 2.652 klip, 10 penanda tangan) |
+| **Kosakata** | **43 kelas kata** (`label_00` s.d. `label_42`) + **1 kelas penolakan `none`** |
+| **Input Fitur** | 2 tangan × 21 landmark + 7 titik pose tubuh atas (hidung, bahu, siku, pergelangan) dari MediaPipe, dinormalisasi terhadap pusat & lebar bahu, ditambah kecepatan antar-frame (*velocity*) → tensor `[B, 48, 318]` |
+| **Mekanisme Penolakan** | Kelas `none` (diam, transisi, gerakan acak) + kalibrasi *temperature scaling* + *centroid cosine similarity gate* |
+| **Format Runtime** | ONNX (`ml/artifacts/model.onnx`), inferensi CPU via `onnxruntime` di Vercel Serverless |
 
-## Decisions (thresholds calibrated out-of-fold, unseen signers)
-- Temperature 0.761 · ECE 0.123 → 0.037
-- Raw thresholds: accept ≥ 0.955, confirm ≥ 0.40, centroid cosine ≥ 0.730; remapped to the kiosk's 0.85 / 0.60.
-- Known words: accept 70.6% (precision 99.8%), confirm 20.7% (precision 87.3%), reject 8.7%
-- Signs outside the 32 words (`gru_hidden`): accept 16.1%, confirm 26.8%, reject 57.1%
-- Non-sign movement: accept 0%, confirm 4.4%, reject 95.6%
-- Accept precision assuming 10% out-of-vocabulary inputs: **97.0%**
-- Compared with the 10-word demo model: more words, but fewer instant accepts (70.6% vs 93.8%) and more `confirm`; the confirm step in the UI is required.
+### Daftar 43 Kosakata (`label_00` s.d. `label_42`)
+Air, Belajar, Cari, Hari, Ingat, Lagi, Maaf, Makan, Motor, Saya, Terima kasih, Tuli, Apa, Siapa, Kapan, Di mana, Mengapa, Bagaimana, Merah, Kuning, Hijau, Hitam, Dengar, Berangkat, Datang, Teman, Keluarga, Rumah, Pagi, Siang, Sore, Malam, Apa kabar, Baik, Berapa, Bingung, Halo, Kamu, Tidur, Selamat siang, Selamat sore, Selamat pagi, Selamat malam.
 
-## Integration (for the backend / frontend teams)
+---
+
+## 2. Protokol Evaluasi & Gerbang Kualitas
+
+Pelatihan ulang wajib dievaluasi menggunakan skema **Leave-One-Signer-Out (LOSO)** (penanda tangan uji tidak pernah dilihat saat training) dan eksperimen *open-set* (*leave-labels-out* + kelas `none`).
+
+| Metrik | Target Gerbang Kualitas | Hasil BiLSTM *(diisi pasca-training)* | Baseline BiGRU *(diisi pasca-training)* | Baseline DTW-kNN *(opsional)* |
+|---|---|---|---|---|
+| **Top-1 Accuracy (LOSO)** | — | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* |
+| **Top-3 Accuracy (LOSO)** | — | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* |
+| **Macro-F1 (LOSO)** | **≥ 0,80** | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* |
+| **Presisi `accepted` (≥ 0,85)** | **≥ 97%** | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* |
+| **Penolakan `none` (di bawah confirm)** | **≥ 90%** | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* |
+| **ECE (setelah kalibrasi)** | Semakin rendah semakin baik | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | — |
+| **Latensi Inferensi CPU** | **< 100 ms / sekuens** | *Menunggu pelatihan ulang* | *Menunggu pelatihan ulang* | — |
+
+---
+
+## 3. Pemetaan Keputusan Keyakinan
+
+Skor mentah terkalibrasi dipetakan ke skala kontrak Backend SIGNLY (ADR-004):
+- `confidence >= 0.85` → `accepted`
+- `0.60 <= confidence < 0.85` → `pending_confirmation`
+- `confidence < 0.60` atau ditolak oleh `none` / *centroid gate* → `rejected` (`phraseId = null`, `label = null`)
+
+---
+
+## 4. Kontrak Integrasi (`bisindo.predict.Predictor`)
+
 ```python
 from bisindo.predict import Predictor
-p = Predictor()                 # ml/artifacts/
-r = p.predict_json(payload)     # dict or JSON str/bytes; raises pydantic.ValidationError / ValueError
-# r = {phraseId, label, confidence, action: accept|confirm|reject, reason, topK, debug}
-p.vocabulary()                  # 32 words, in class order (class index 0..31 == labelID 0..31)
-```
-`phraseId`/`label` are null on reject. ~20–30 ms per call on CPU. Payload and frontend capture rules are unchanged (see `ml/src/bisindo/schema.py`, `ml/config/default.yaml` → `capture:`, `scripts/live_demo.py`).
 
-## Rebuild
-```powershell
-python -m bisindo.train --name final --final          # 32 classes, all signers (already in runs/final)
-python -m bisindo.calibrate --run runs/gru_base --hidden-run runs/gru_hidden
-python -m bisindo.export --run runs/final
+predictor = Predictor()                 # memuat ml/artifacts/ sekali saat startup
+result = predictor.predict_json(payload)
+# -> {
+#      "phraseId": "label_10" | None,
+#      "label": "Terima kasih" | None,
+#      "confidence": 0.9312,
+#      "action": "accept" | "confirm" | "reject",
+#      "reason": None | "none_class" | "far_from_centroid" | "too_short",
+#      "topK": [{"phraseId": ..., "label": ..., "confidence": ...}],
+#      "debug": {"raw_confidence": ..., "centroid_sim": ..., "none_prob": ...}
+#    }
 ```
-Calibration uses `confirm_reject_groups: [none]` (config default): with `[none, unknown_word, negative_word]` the confirm band collapses for the 32-word model.
 
-## Limitations
-- Word-level vocabulary, not full Puskesmas sentences (PRD §7).
-- 5 signers, one recording setup each; not yet tested with real people on the kiosk camera.
-- Signs outside the 32 words are the weakest point; keep Konfirmasi / Coba Lagi / Panggil JBI.
-- Dataset license not found in the provided files; confirm before public demo.
+---
+
+## 5. Keterbatasan yang Diketahui
+
+- Pengenalan bersifat **tingkat kata** untuk 43 kosakata WL-BISINDO, bukan terjemahan tata bahasa kalimat BISINDO bebas.
+- Variasi pencahayaan, sudut kamera, dan penanda tangan baru tetap dapat memengaruhi akurasi sehingga langkah konfirmasi (`0,60–0,84`) dan penolakan (`< 0,60`) wajib dipertahankan.
+- Lisensi resmi dataset WL-BISINDO perlu dikonfirmasi dan dicantumkan sebelum publikasi terbuka.
