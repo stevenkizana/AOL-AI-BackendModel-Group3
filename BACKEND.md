@@ -148,3 +148,5 @@ Repositori ini dikonfigurasi untuk deploy langsung ke **Vercel** melalui `api/in
 2. Pastikan ukuran bundle produksi tetap di bawah batas **250 MB** (hanya dependensi di `requirements.txt` root dan artefak inferensi di `ml/artifacts/` yang ikut ter-deploy).
 3. Setelah deploy berhasil, salin URL produksi Vercel dan masukkan sebagai target *rewrite* `/api/:path*` di `AOL-Frontend/vercel.json`.
 4. Uji endpoint `https://<domain-backend>.vercel.app/api/health` untuk memastikan model ONNX termuat dengan status `"modeling": "loaded"`.
+
+ngetes
